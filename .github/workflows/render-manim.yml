@@ -5,8 +5,13 @@ on:
     inputs:
       source_file:
         required: true
+        description: "Path to generated Manim script (e.g. generated/job_xxx.py)"
       scene_names:
         default: "Main"
+        description: "Scene class name to render"
+      render_args:
+        default: "-ql"
+        description: "Manim render arguments (e.g. -ql, -qm, -qh, or custom flags)"
 
 permissions:
   contents: write
@@ -18,13 +23,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Fetch previous videos from GitHub Pages
+        continue-on-error: true
+        run: |
+          mkdir -p public/videos
+          # Pull existing videos from gh-pages to rotate the latest 10
+          git clone --depth 1 --branch gh-pages https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git gh-pages-branch || true
+          if [ -d "gh-pages-branch/videos" ]; then
+            cp -n gh-pages-branch/videos/job_*.mp4 public/videos/ 2>/dev/null || true
+          fi
+          rm -rf gh-pages-branch
+
       - name: Render Manim
         id: renderer
         uses: pavelzw/manim_community_renderer@master
         with:
           source_file: ${{ inputs.source_file }}
           scene_names: ${{ inputs.scene_names }}
-          args: "-ql"
+          args: ${{ inputs.render_args || '-ql' }}
 
       - name: Copy rendered video
         run: |
@@ -45,13 +61,13 @@ jobs:
           JOB_ID=$(basename "${{ inputs.source_file }}" .py)
           echo "Saving video for Job: $JOB_ID"
           cp "$VIDEO_PATH" "public/videos/${JOB_ID}.mp4"
-          cp "$VIDEO_PATH" public/videos/latest.mp4
-          cp "$VIDEO_PATH" public/videos/video-$(date +%s).mp4
+          cp "$VIDEO_PATH" "public/videos/latest.mp4"
 
-      - name: Keep only last 15 videos
+      - name: Keep only last 10 unique videos
         run: |
           cd public/videos
-          ls -t *.mp4 2>/dev/null | tail -n +16 | xargs -r rm --
+          # Retain only the latest 10 job videos, remove older ones to save storage
+          ls -t job_*.mp4 2>/dev/null | tail -n +11 | xargs -r rm -f --
 
       - name: Upload video artifact
         uses: actions/upload-artifact@v4
@@ -59,6 +75,7 @@ jobs:
         with:
           name: manim-videos
           path: public/videos
+          retention-days: 1
 
       - name: Deploy to GitHub Pages
         uses: peaceiris/actions-gh-pages@v4
